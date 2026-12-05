@@ -1,5 +1,9 @@
+import com.android.aapt.Resources.XmlElement
+import com.android.aapt.Resources.XmlNode
+import com.android.build.api.artifact.SingleArtifact
 import java.net.URI
 import java.util.Properties
+import java.util.zip.ZipFile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 buildscript {
@@ -74,8 +78,10 @@ android {
         targetSdk = 37
 
         applicationId = "com.sedsoftware.sproutpace"
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = providers.gradleProperty("sproutpace.versionCode").orElse("1").get().toInt()
+        require(versionCode in 1..2_100_000_000) { "Android versionCode must be between 1 and 2100000000" }
+        versionName = providers.gradleProperty("sproutpace.versionName").orElse("1").get()
+        require(!versionName.isNullOrBlank()) { "Android versionName must not be blank" }
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
         val privacyUrl = configuredPrivacyPolicyUrl.get()
             .replace("\\", "\\\\")
@@ -101,6 +107,7 @@ android {
             buildConfigField("boolean", "YANDEX_ADS_DEBUG", "true")
         }
         release {
+            ndk.debugSymbolLevel = "SYMBOL_TABLE"
             if (signRelease) signingConfig = signingConfigs.getByName("upload")
             val escapedId = yandexProductionAdUnitId.get().replace("\\", "\\\\").replace("\"", "\\\"")
             buildConfigField("String", "YANDEX_AD_UNIT_ID", "\"$escapedId\"")
@@ -111,6 +118,33 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val output = variant.outputs.single()
+    val bundle = variant.artifacts.get(SingleArtifact.BUNDLE)
+    tasks.register("verifyReleaseBundleManifest") {
+        group = "verification"
+        description = "Checks the package, version and minimum SDK inside the final release AAB."
+        inputs.file(bundle)
+        doLast {
+            fun XmlElement.value(name: String): String {
+                val attr = attributeList.single { it.name == name }
+                return attr.value.ifEmpty {
+                    if (attr.compiledItem.hasStr()) attr.compiledItem.str.value
+                    else attr.compiledItem.prim.intDecimalValue.toString()
+                }
+            }
+            ZipFile(bundle.get().asFile).use { zip ->
+                val manifest = XmlNode.parseFrom(zip.getInputStream(zip.getEntry("base/manifest/AndroidManifest.xml"))).element
+                check(manifest.value("package") == "com.sedsoftware.sproutpace")
+                check(manifest.value("versionName") == output.versionName.get())
+                check(manifest.value("versionCode").toInt() == output.versionCode.get())
+                val sdk = manifest.childList.single { it.element.name == "uses-sdk" }.element
+                check(sdk.value("minSdkVersion").toInt() >= 24)
+            }
+        }
     }
 }
 

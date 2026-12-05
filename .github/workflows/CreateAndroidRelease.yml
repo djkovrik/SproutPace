@@ -1,0 +1,96 @@
+name: Create Android release
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Increment from the latest release (baseline 1.0.0)
+        type: choice
+        required: true
+        options: [patch, minor, major]
+      notes_en:
+        description: 'English changes (1–500 characters; use \n for line breaks)'
+        required: true
+        type: string
+      notes_ru:
+        description: 'Russian changes (1–500 characters; use \n for line breaks)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: create-android-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          NOTES_EN: ${{ inputs.notes_en }}
+          NOTES_RU: ${{ inputs.notes_ru }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/play-release.py write-notes "$RUNNER_TEMP"
+          if git tag --list --format='%(subject)' | grep -Fx "SproutPace release run $GITHUB_RUN_ID"; then
+            echo 'This run already created a tag. Re-run only the failed job or publish the existing release.'
+            exit 1
+          fi
+          python3 .github/scripts/play-release.py next "$BUMP" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    uses: ./.github/workflows/SignedAndroidRelease.yml
+    with:
+      version_code: ${{ needs.prepare.outputs.code }}
+      version_name: ${{ needs.prepare.outputs.name }}
+
+  prerelease:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Attach the verified build and both changelogs to its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ARTIFACT: ${{ needs.build.outputs.artifact_name }}
+          NOTES_EN: ${{ inputs.notes_en }}
+          NOTES_RU: ${{ inputs.notes_ru }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/release"
+          mkdir -p "$dir/notes"
+          gh run download "$GITHUB_RUN_ID" --name "$ARTIFACT" --dir "$dir"
+          python3 .github/scripts/play-release.py write-notes "$dir/notes"
+          payload=$(cd "$dir" && sha256sum bundle/release/androidApp-release.aab notes/whatsnew-en-US notes/whatsnew-ru-RU | cut -d' ' -f1 | sha256sum | cut -d' ' -f1)
+          { printf '## English\n\n'; cat "$dir/notes/whatsnew-en-US"; printf '\n## Русский\n\n'; cat "$dir/notes/whatsnew-ru-RU"; } > "$dir/body.md"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-parse "$TAG^{commit}")" = "$GITHUB_SHA"
+            test "$(git tag -l "$TAG" --format='%(subject)')" = "SproutPace release run $GITHUB_RUN_ID"
+            test "$(git tag -l "$TAG" --format='%(contents:body)' | head -1)" = "$payload"
+          else
+            git tag -a "$TAG" "$GITHUB_SHA" -m "SproutPace release run $GITHUB_RUN_ID" -m "$payload"
+            git push origin "refs/tags/$TAG"
+          fi
+          gh release create "$TAG" --verify-tag --prerelease --title "SproutPace $TAG" \
+            --notes-file "$dir/body.md" "$dir/apk/release/androidApp-release.apk" \
+            "$dir/bundle/release/androidApp-release.aab" "$dir/play-symbols/"* "$dir/notes/"*

@@ -59,11 +59,32 @@ The Xcode build uses `CODE_SIGNING_ALLOWED=NO`, targets a generic iOS Simulator,
 
 ## Distribution boundary
 
+### Signed Android builds in GitHub Actions
+
+`SignedAndroidRelease.yml` is a manual workflow on `master`. Push the workflow and its build changes to the default branch before the first hosted run. The owner closed the manual Play Console steps for this release on 2026-12-05. Version code 1 has already been accepted by Play.
+
+1. In repository **Settings → Environments**, create `android-release`. Under deployment branches and tags choose **Selected branches and tags** and add a **branch** rule for `master`.
+2. Under **Environment secrets**, add the four values below. For each Base64 secret, run its PowerShell command from the project root, then paste the clipboard into GitHub. Clear the clipboard when finished. The Firebase Android client JSON is already in the repository.
+
+| Environment secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | `Set-Clipboard -Value ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'sproutpace-upload.jks').Path)))` |
+| `ANDROID_SIGNING_PROPERTIES_BASE64` | `Set-Clipboard -Value ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'signing.local.properties').Path)))` |
+| `ANDROID_PRIVACY_PROPERTIES_BASE64` | `Set-Clipboard -Value ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'privacy.local.properties').Path)))` |
+| `YANDEX_ANDROID_AD_UNIT_ID` | Copy the value of `sproutpace.yandex.android.adUnitId` from `local.properties`. |
+
+3. Open **Actions → Signed Android release → Run workflow**, select `master`, and enter the desired version code and display name. To prepare a new Play upload, use a version code above the highest one already used in the store. Use code/name `1` / `1` to verify the existing version in CI.
+4. Download the artifact from the successful run. It contains the signed APK and AAB. The run summary contains both SHA-256 hashes. The job verifies both signatures against the project's upload certificate. Update the pinned certificate fingerprint in the workflow when rotating the upload key.
+
+**Google Play deobfuscation files.** The Android Gradle Plugin embeds the R8 mapping in minified bundles and available native symbol tables in release bundles. Google Play associates embedded metadata with the uploaded version. CI extracts copies from the signed AAB into the same artifact. `play-symbols.json` records the AAB SHA-256, bundled native libraries and embedded symbol entries. When present, `mapping.txt` and `native-debug-symbols.zip` belong to that exact AAB. The current release uses D8 without app obfuscation. The AndroidX libraries in version 1 supply no symbol tables in the built AAB. [Google Play deobfuscation](https://support.google.com/googleplay/android-developer/answer/9848633) and [Android native symbols](https://developer.android.com/build/include-native-symbols).
+
 On 2026-12-05 the owner confirmed manual TalkBack testing on a Google Pixel 10 running Android 16 and accepted the Android TalkBack release gate.
 
 This workflow builds and tests only. It does not sign, retain a distributable release artifact, publish, create a GitHub release, upload to Google Play, create Firebase/Yandex projects, or enable production advertising. Debug and release-candidate CI remain usable without store, Firebase, Yandex, signing, or privacy-policy secrets. Android debug uses the official demo ad identifier. An Android release candidate built without `sproutpace.yandex.android.adUnitId` receives an empty ad-unit value, so advertising remains fail-closed and no demo or live identifier is substituted. Firebase remains optional unless both its opt-in property and real configuration file are supplied. iOS advertising remains compiled safe-disabled with no SDK initialization or production ad unit.
 
 ### Safe-disabled release candidate
+
+See the production procedure below for store releases. The following procedure covers CI without external release configuration.
 
 The following tasks intentionally build unsigned, non-publishable release candidates without external values:
 
@@ -105,6 +126,13 @@ The only remaining configuration actions are external and do not block this work
 - [ ] Supply the iOS Firebase configuration outside source control when enabling iOS Crashlytics, as described in `docs/configuration/FIREBASE-CRASHLYTICS.md`.
 - [x] Supply and validate the Android Yandex release ad-unit property.
 - [x] Publish the privacy policy, verify the in-app link and approve the EN/RU consent and advertising labels.
-- [ ] Configure Android signing and store credentials only in a separately approved protected release environment.
+- [x] Owner configured the four Android signing, privacy and advertising secrets in the `android-release` GitHub environment.
+- [ ] Configure the Play service account in that environment and verify the first authorized production upload.
 
-There is intentionally no iOS Yandex project, production ad unit, advertising secret, or publication action in this scope. If Android publication is activated later, add a separately reviewed protected-environment workflow and document its exact secret/variable contracts. Keep upload keys, service-account JSON, Firebase iOS configuration, live ad-unit IDs and private credentials outside source control.
+### Publish an Android production release
+
+1. Enable the **Google Play Android Developer API** in the Google Cloud project that owns the service account. In Play Console → **Users and permissions**, invite its service-account email, grant access to **SproutPace** and grant the app-level permission to release to production. An existing release account can be reused if its owner grants it access to this app. Store its complete JSON key as the environment secret `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` in `android-release`. This is the service-account key containing `client_email` and `private_key`. Keep this key outside Git. [Google Play API access](https://developers.google.com/android-publisher/getting_started).
+2. On `master`, run **Create Android release**. Select patch, minor or major. Supply the English and Russian user-facing changelogs, each up to 500 characters. A literal `\n` inserts a line break. The manual Play release `1` provides the initial SemVer baseline `1.0.0`. The first patch becomes `v1.0.1` with versionCode `1000001`. Subsequent codes use `major × 1000000 + minor × 1000 + patch`. Check any releases uploaded outside this scheme before choosing a version.
+3. Inspect the GitHub prerelease. Its annotated tag points at the selected master commit and binds the signed AAB and both localized notes by hash. The prerelease contains the exact APK, AAB, `whatsnew-en-US`, `whatsnew-ru-RU`, symbol inventory and available mapping/symbol files. The standalone **Signed Android release** workflow remains available for build-only checks.
+4. When ready to release to all production users, run **Publish Android production** on `master` and enter the existing tag. It verifies ancestry, notes, AAB digest and signature and submits that AAB and both changelogs to the `production` track with status `completed`. Google Play applies its review and managed publishing settings. Mapping and available native symbols travel inside the signed bundle.
+5. If release creation fails, use **Re-run failed jobs**. If a Play submission is interrupted, check the production track in Play Console first. If the tagged version has already been submitted, keep that release. Otherwise retry **Publish Android production** with the same tag. A correction to an already released version needs a new version code.

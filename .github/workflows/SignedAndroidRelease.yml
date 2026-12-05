@@ -1,0 +1,110 @@
+name: Signed Android release
+
+on:
+  workflow_call:
+    inputs:
+      version_code:
+        required: true
+        type: string
+      version_name:
+        required: true
+        type: string
+    outputs:
+      artifact_name:
+        value: ${{ jobs.signed-android.outputs.artifact_name }}
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: Android versionCode (use a new number for the next Play upload)
+        required: true
+        type: string
+      version_name:
+        description: Version name displayed to users
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  signed-android:
+    if: github.ref == 'refs/heads/master'
+    environment: android-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      artifact_name: ${{ steps.artifact.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build signed APK and AAB
+        shell: bash
+        env:
+          VERSION_CODE: ${{ inputs.version_code }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SIGNING_BASE64: ${{ secrets.ANDROID_SIGNING_PROPERTIES_BASE64 }}
+          PRIVACY_BASE64: ${{ secrets.ANDROID_PRIVACY_PROPERTIES_BASE64 }}
+          AD_UNIT: ${{ secrets.YANDEX_ANDROID_AD_UNIT_ID }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${SIGNING_BASE64:?Missing ANDROID_SIGNING_PROPERTIES_BASE64}"
+          : "${PRIVACY_BASE64:?Missing ANDROID_PRIVACY_PROPERTIES_BASE64}"
+          : "${AD_UNIT:?Missing YANDEX_ANDROID_AD_UNIT_ID}"
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE <= 2100000000 )) || { echo 'Invalid versionCode'; exit 1; }
+          test -s androidApp/google-services.json
+          umask 077
+          release_dir="$(mktemp -d "$RUNNER_TEMP/sproutpace.XXXXXX")"
+          trap 'rm -f -- signing.local.properties "$release_dir/upload.jks" "$release_dir/privacy.properties"; rmdir "$release_dir"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$release_dir/upload.jks"
+          printf '%s' "$SIGNING_BASE64" | base64 --decode > signing.local.properties
+          printf '%s' "$PRIVACY_BASE64" | base64 --decode > "$release_dir/privacy.properties"
+          unset KEYSTORE_BASE64 SIGNING_BASE64 PRIVACY_BASE64
+          env "ORG_GRADLE_PROJECT_sproutpace.yandex.android.adUnitId=$AD_UNIT" \
+            bash ./gradlew --no-daemon --no-configuration-cache \
+              "-Psproutpace.versionCode=$VERSION_CODE" "-Psproutpace.versionName=$VERSION_NAME" \
+              "-Psproutpace.signing.storeFile=$release_dir/upload.jks" \
+              "-Psproutpace.privacy.propertiesFile=$release_dir/privacy.properties" \
+              -Psproutpace.signing.enabled=true -Psproutpace.firebase.enabled=true \
+              :androidApp:validateAndroidPublicationReadiness :androidApp:assembleRelease :androidApp:verifyReleaseBundleManifest
+
+      - name: Verify upload certificate and signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=androidApp/build/outputs/apk/release/androidApp-release.apk
+          aab=androidApp/build/outputs/bundle/release/androidApp-release.aab
+          expected=8fefcd8ae57f8bacf7b2f225de7df4977ba8c9c4ff58bc2aeb4fb444109644f1
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          apk_report="$("$apksigner" verify --print-certs "$apk")"
+          apk_cert="$(sed -n 's/.*certificate SHA-256 digest: //p' <<< "$apk_report")"
+          test "$apk_cert" = "$expected"
+          jar_report="$(jarsigner -J-Duser.language=en -verify "$aab")"
+          grep -Fxq 'jar verified.' <<< "$jar_report"
+          if grep -Fq 'unsigned entries' <<< "$jar_report"; then exit 1; fi
+          aab_cert="$(keytool -J-Duser.language=en -printcert -jarfile "$aab" | sed -n 's/.*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f')"
+          test "$aab_cert" = "$expected"
+          sha256sum "$apk" "$aab" >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/collect-play-symbols.py "$aab" androidApp/build/outputs/play-symbols
+
+      - name: Save verified release artifacts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: sproutpace-android-${{ inputs.version_code }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            androidApp/build/outputs/apk/release/androidApp-release.apk
+            androidApp/build/outputs/bundle/release/androidApp-release.aab
+            androidApp/build/outputs/play-symbols/
+      - name: Record artifact name
+        id: artifact
+        env:
+          NAME: sproutpace-android-${{ inputs.version_code }}-${{ github.run_attempt }}
+        run: echo "name=$NAME" >> "$GITHUB_OUTPUT"
