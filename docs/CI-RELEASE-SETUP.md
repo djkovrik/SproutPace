@@ -55,9 +55,11 @@ The Xcode build uses `CODE_SIGNING_ALLOWED=NO`, targets a generic iOS Simulator,
 - [x] The domain, data, component, root, platform, monetization, and Compose Android host suites contain behavior-level coverage; Kover is pinned to the committed baseline and the current aggregate line coverage exceeds it.
 - [x] The Paparazzi baseline covers all sixteen primary screens in light/dark, RU at 200% text, adaptive layouts, and the required error, permission, conflict, restore, privacy, ad, and empty states. Baseline updates use `:shared:compose:recordPaparazzi`; CI blocks on `:shared:compose:verifyPaparazzi`.
 - [x] Approved goldens were inspected and reviewed through the required post-golden Lazyweb design pass; accepted findings and scope exclusions are recorded in `docs/design-review/product-ui-material-contract.md`.
-- [ ] Validate the committed macOS job on hosted CI; Windows can compile Kotlin/Native sources but cannot execute iOS Simulator tests or `xcodebuild`.
+- [x] On 2026-12-05 the owner confirmed iOS testing complete for release preparation at `8a17b30`. Independently, the [hosted macOS job](https://github.com/djkovrik/SproutPace/actions/runs/47499807196/job/145611041447) passed Kotlin compilation and simulator tests, native pending-photo tests and the unsigned Xcode host build. The [Android job](https://github.com/djkovrik/SproutPace/actions/runs/47499807196/job/145611041596) passed the repository gates and Paparazzi on the same commit.
 
 ## Distribution boundary
+
+On 2026-12-05 the owner confirmed manual TalkBack testing on a Google Pixel 10 running Android 16 and accepted the Android TalkBack release gate.
 
 This workflow builds and tests only. It does not sign, retain a distributable release artifact, publish, create a GitHub release, upload to Google Play, create Firebase/Yandex projects, or enable production advertising. Debug and release-candidate CI remain usable without store, Firebase, Yandex, signing, or privacy-policy secrets. Android debug uses the official demo ad identifier. An Android release candidate built without `sproutpace.yandex.android.adUnitId` receives an empty ad-unit value, so advertising remains fail-closed and no demo or live identifier is substituted. Firebase remains optional unless both its opt-in property and real configuration file are supplied. iOS advertising remains compiled safe-disabled with no SDK initialization or production ad unit.
 
@@ -88,13 +90,21 @@ The validator is deliberately not a dependency of compile, test, `assembleReleas
 - `sproutpace.signing.storeFile`: path to the external Android upload keystore;
 - `sproutpace.signing.storePassword`, `sproutpace.signing.keyAlias`, and `sproutpace.signing.keyPassword`: secret-backed upload-key credentials.
 
-Passing this validator only confirms that the named inputs are structurally present. It does not configure signing for the current build, inspect certificate identity, create an external project, authorize a store upload, or prove publication. A future separately approved protected release workflow must consume and validate those values, sign the exact release artifact, verify its signature, and publish only to the approved track.
+For a local signed candidate, put the four signing properties above in the Git-ignored `signing.local.properties` at the project root. Gradle properties take precedence. Resolve the keystore path relative to the project root or use an absolute path. Build with:
+
+```powershell
+.\gradlew.bat --no-configuration-cache '-Psproutpace.firebase.enabled=true' '-Psproutpace.signing.enabled=true' :androidApp:validateAndroidPublicationReadiness :androidApp:assembleRelease :androidApp:bundleRelease
+```
+
+Verify the APK with Android SDK `apksigner verify --print-certs`, verify the AAB with JDK `jarsigner -verify`, and compare both signer fingerprints to the upload certificate. Store upload is a separate release step.
 
 The only remaining configuration actions are external and do not block this workflow:
 
-- [ ] Register the Android and iOS Firebase apps, then supply the real configuration files outside source control as described in `docs/configuration/FIREBASE-CRASHLYTICS.md`.
-- [ ] Supply the real Android Yandex release ad-unit property only when an advertising-enabled publication build is intentionally prepared, following `docs/configuration/ADVERTISING-PRIVACY.md`.
-- [ ] Publish the final privacy-policy URL and approved disclosure text before external distribution.
+- [x] Supply the repository's Android Firebase client configuration for `com.sedsoftware.sproutpace`.
+- [x] On 2026-12-05 the owner accepted the Android Crashlytics release step and deferred report delivery verification until after Google Play release. The SDK captured both emulator crashes; the ingestion endpoint returned HTTP 429 for both and the dashboard remained empty.
+- [ ] Supply the iOS Firebase configuration outside source control when enabling iOS Crashlytics, as described in `docs/configuration/FIREBASE-CRASHLYTICS.md`.
+- [x] Supply and validate the Android Yandex release ad-unit property.
+- [x] Publish the privacy policy, verify the in-app link and approve the EN/RU consent and advertising labels.
 - [ ] Configure Android signing and store credentials only in a separately approved protected release environment.
 
-There is intentionally no iOS Yandex project, production ad unit, advertising secret, or publication action in this scope. If Android publication is activated later, add a separately reviewed protected-environment workflow and document its exact secret/variable contracts. Never commit upload keys, service-account JSON, real Firebase plist/json files, live ad-unit IDs, or private credentials.
+There is intentionally no iOS Yandex project, production ad unit, advertising secret, or publication action in this scope. If Android publication is activated later, add a separately reviewed protected-environment workflow and document its exact secret/variable contracts. Keep upload keys, service-account JSON, Firebase iOS configuration, live ad-unit IDs and private credentials outside source control.

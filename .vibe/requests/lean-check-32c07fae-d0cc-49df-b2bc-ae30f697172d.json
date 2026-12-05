@@ -1,0 +1,8 @@
+{
+  "coveredObligations": [],
+  "kind": "integration",
+  "tasks": [
+    ":androidApp:validateYandexReleaseAdUnit"
+  ],
+  "timeoutSeconds": 1800
+}

@@ -1,0 +1,11 @@
+{
+  "coveredObligations": [],
+  "kind": "integration",
+  "tasks": [
+    ":shared:monetization:testAndroidHostTest",
+    ":shared:compose:testAndroidHostTest",
+    "--tests",
+    "*AdvertisingRootProductionTest"
+  ],
+  "timeoutSeconds": 1800
+}

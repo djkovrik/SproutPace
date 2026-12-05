@@ -14,7 +14,7 @@ On an otherwise eligible online Android visit, a timeout, transport failure, HTT
 
 Debug builds use Yandex's official `demo-banner-yandex` ID. Automated and preview hosts never issue requests.
 
-For a production-enabled Android release, supply the Gradle property from the local/CI secret store (never commit it):
+For a local Android release, add the following key to the root `local.properties`, which Git ignores. In CI, supply the same key as a Gradle property. An explicit Gradle property takes precedence.
 
 ```properties
 sproutpace.yandex.android.adUnitId=R-M-123456-7
@@ -22,7 +22,7 @@ sproutpace.yandex.android.adUnitId=R-M-123456-7
 
 The release validation task rejects missing IDs, placeholders, and the demo ID. The value above is an illustrative format, not a live identifier.
 
-The in-app privacy-policy action is safe-disabled unless the external privacy properties file is supplied. Android reads `privacyPolicy.url` from the same file used by publication validation:
+Local Android builds read `privacyPolicy.url` from the Git-ignored `privacy.local.properties` in the project root. The publication validator reads the same file. CI can override its path with:
 
 ```properties
 sproutpace.privacy.propertiesFile=/absolute/path/to/approved-privacy.properties

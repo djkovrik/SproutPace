@@ -21,12 +21,23 @@ plugins {
 val firebaseConfigFile = layout.projectDirectory.file("google-services.json").asFile
 val firebaseCrashlyticsEnabled =
     providers.gradleProperty("sproutpace.firebase.enabled").orNull == "true" && firebaseConfigFile.isFile
-val yandexProductionAdUnitId = providers.gradleProperty("sproutpace.yandex.android.adUnitId").orElse("")
-val privacyConfigurationFile = providers.gradleProperty("sproutpace.privacy.propertiesFile").orElse("")
-val publicationSigningStoreFile = providers.gradleProperty("sproutpace.signing.storeFile").orElse("")
-val publicationSigningStorePassword = providers.gradleProperty("sproutpace.signing.storePassword").orElse("")
-val publicationSigningKeyAlias = providers.gradleProperty("sproutpace.signing.keyAlias").orElse("")
-val publicationSigningKeyPassword = providers.gradleProperty("sproutpace.signing.keyPassword").orElse("")
+val yandexAdUnitProperty = "sproutpace.yandex.android.adUnitId"
+val localYandexAdUnit = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+    .asText.map { contents ->
+        Properties().apply { contents.reader().use(::load) }.getProperty(yandexAdUnitProperty).orEmpty().trim()
+    }
+val yandexProductionAdUnitId = providers.gradleProperty(yandexAdUnitProperty).orElse(localYandexAdUnit).orElse("")
+val privacyConfigurationFile = providers.gradleProperty("sproutpace.privacy.propertiesFile")
+    .orElse("privacy.local.properties")
+val signingProperties = providers.fileContents(rootProject.layout.projectDirectory.file("signing.local.properties"))
+    .asText.map { text -> Properties().apply { text.reader().use(::load) } }
+fun signingValue(key: String) = providers.gradleProperty("sproutpace.signing.$key")
+    .orElse(signingProperties.map { it.getProperty("sproutpace.signing.$key").orEmpty() }).orElse("")
+val publicationSigningStoreFile = signingValue("storeFile")
+val publicationSigningStorePassword = signingValue("storePassword")
+val publicationSigningKeyAlias = signingValue("keyAlias")
+val publicationSigningKeyPassword = signingValue("keyPassword")
+val signRelease = providers.gradleProperty("sproutpace.signing.enabled").orNull == "true"
 
 val configuredPrivacyPolicyUrl = providers.provider {
     val path = privacyConfigurationFile.get().trim()
@@ -74,12 +85,23 @@ android {
 
     buildFeatures { buildConfig = true }
 
+    if (signRelease) {
+        signingConfigs.create("upload") {
+            require(publicationSigningStoreFile.get().isNotBlank()) { "Missing upload keystore path" }
+            storeFile = rootProject.file(publicationSigningStoreFile.get())
+            storePassword = publicationSigningStorePassword.get()
+            keyAlias = publicationSigningKeyAlias.get()
+            keyPassword = publicationSigningKeyPassword.get()
+        }
+    }
+
     buildTypes {
         debug {
             buildConfigField("String", "YANDEX_AD_UNIT_ID", "\"demo-banner-yandex\"")
             buildConfigField("boolean", "YANDEX_ADS_DEBUG", "true")
         }
         release {
+            if (signRelease) signingConfig = signingConfigs.getByName("upload")
             val escapedId = yandexProductionAdUnitId.get().replace("\\", "\\\\").replace("\"", "\\\"")
             buildConfigField("String", "YANDEX_AD_UNIT_ID", "\"$escapedId\"")
             buildConfigField("boolean", "YANDEX_ADS_DEBUG", "false")
@@ -108,6 +130,11 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.core)
     androidTestImplementation(libs.kotlinx.coroutines.core)
     if (firebaseCrashlyticsEnabled) {
+        constraints {
+            implementation("androidx.fragment:fragment:1.6.2") {
+                because("Activity Result launchers require Fragment 1.3 or newer")
+            }
+        }
         implementation(platform("com.google.firebase:firebase-bom:34.19.0"))
         implementation("com.google.firebase:firebase-crashlytics")
     }
@@ -116,8 +143,9 @@ dependencies {
 val validateYandexReleaseAdUnit by tasks.registering {
     group = "verification"
     description = "Validates the external Yandex ID before an advertising-enabled publication."
+    inputs.property("adUnitId", yandexProductionAdUnitId)
     doLast {
-        val value = yandexProductionAdUnitId.get().trim()
+        val value = inputs.properties.getValue("adUnitId").toString().trim()
         check(value.matches(Regex("R-M-[0-9]+-[0-9]+"))) {
             "Set -Psproutpace.yandex.android.adUnitId=R-M-<digits>-<digits> before publication."
         }

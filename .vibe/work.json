@@ -144,7 +144,7 @@
   },
   "auditRequest": ".vibe/audits/AUDIT-REQUEST-14f77764-6a96-4d29-97e4-f257ff6ed2d0/request.json",
   "mode": "lean",
-  "nextAction": "R1-R5 local work verified; independent bounded review has no remaining demonstrated code defect. Next run current macOS Swift/Xcode/Simulator/VoiceOver checks and complete natural TalkBack photo/editor traversal. See build/reports/review-fixes-20261119/independent-review.md. No global completion or release claim.",
+  "nextAction": "2026-12-05: owner accepted the Crashlytics step for this release and deferred dashboard delivery verification until after Google Play release. Both emulator reports received HTTP 429 and neither appeared; support packet build/crashlytics-support.txt. Signed 1.0.0 (1) AAB SHA-256 06ae9d61f0e376305df37c3610c289dd73f6a73182dba91171d264249c26b372; APK 16 KB ZIP alignment and all four 64-bit AAB ELF alignments verified. Release APK has AD_ID absent and Yandex automatic init false. Monetization host suite and ten Compose advertising integration tests passed (receipt 282dc801). Next owner opens/creates Google Play app draft; then prepare internal test draft and store declarations. Device ad checks and final acceptance remain open.",
   "predecessor": {
     "decision": "docs/decisions/DEC-20260920-lean-delivery.md",
     "path": ".vibe/history/strict-557d1d32-ca12-457b-a937-41dbd56a7e8e.json",

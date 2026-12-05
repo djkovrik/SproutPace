@@ -1,0 +1,8 @@
+{
+  "coveredObligations": [],
+  "kind": "integration",
+  "tasks": [
+    ":androidApp:generateReleaseBuildConfig"
+  ],
+  "timeoutSeconds": 1800
+}

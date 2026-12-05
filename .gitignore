@@ -10,6 +10,8 @@ captures
 .externalNativeBuild
 .cxx
 local.properties
+/privacy.local.properties
+/signing.local.properties
 xcuserdata/
 Pods/
 *.jks

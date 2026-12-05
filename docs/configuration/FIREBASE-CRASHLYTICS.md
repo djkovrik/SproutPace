@@ -5,7 +5,7 @@ SproutPace builds and runs without Firebase configuration. The checked-in adapte
 ## Android app registration
 
 1. In an existing Firebase project, register a separate Android app with package `com.sedsoftware.sproutpace`. Do not create a project as part of repository delivery.
-2. Download its real `google-services.json` to `androidApp/google-services.json`. Never derive it from the example or commit it. The safe shape is documented by `docs/configuration/firebase/google-services.json.example`.
+2. Store the Firebase Console's Android client configuration in the repository at `androidApp/google-services.json`.
 3. Build configured variants with `-Psproutpace.firebase.enabled=true`. Without both this property and the real file, the Google Services and Crashlytics plugins are not applied and the Crashlytics runtime is absent. Ordinary debug builds therefore need no Firebase file.
 4. Keep only `com.google.firebase:firebase-crashlytics`; do not add `firebase-analytics`. The versions pinned in `androidApp/build.gradle.kts` were checked against the official setup page on 2026-09-20: Google Services plugin 4.5.0, Crashlytics plugin 3.0.8, and Firebase BoM 34.19.0.
 5. Release builds must retain source/line information if minification is enabled. Run the release build with the Firebase property and inspect the Crashlytics Gradle output for the release mapping-file upload task. Preserve its log as the mapping receipt.
