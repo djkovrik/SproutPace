@@ -1,0 +1,15 @@
+{
+  "coveredObligations": [],
+  "kind": "integration",
+  "tasks": [
+    "--no-configuration-cache",
+    "-Psproutpace.versionCode=1000001",
+    "-Psproutpace.versionName=1.0.1",
+    "-Psproutpace.signing.enabled=true",
+    "-Psproutpace.firebase.enabled=true",
+    ":androidApp:validateAndroidPublicationReadiness",
+    ":androidApp:assembleRelease",
+    ":androidApp:verifyReleaseBundleManifest"
+  ],
+  "timeoutSeconds": 1800
+}

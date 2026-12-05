@@ -1,0 +1,59 @@
+name: Publish Android production
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing SproutPace release tag to publish to all production users
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: google-play-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: android-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the release tag, signed bundle and localized notes
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/play-release.py check-tag "$TAG"
+          git merge-base --is-ancestor "refs/tags/$TAG^{commit}" "$GITHUB_SHA"
+          dir="$RUNNER_TEMP/play"
+          mkdir -p "$dir/notes"
+          gh release download "$TAG" --dir "$dir" --pattern androidApp-release.aab --pattern play-symbols.json
+          gh release download "$TAG" --dir "$dir/notes" --pattern whatsnew-en-US --pattern whatsnew-ru-RU
+          python3 .github/scripts/play-release.py check-notes "$dir/notes"
+          payload=$(cd "$dir" && sha256sum androidApp-release.aab notes/whatsnew-en-US notes/whatsnew-ru-RU | cut -d' ' -f1 | sha256sum | cut -d' ' -f1)
+          test "$(git tag -l "$TAG" --format='%(contents:body)' | head -1)" = "$payload"
+          jq -er '.bundle_sha256' "$dir/play-symbols.json" | grep -Ex '[0-9a-f]{64}' | \
+            awk '{print $1 "  androidApp-release.aab"}' > "$dir/SHA256SUM"
+          (cd "$dir" && sha256sum --check SHA256SUM)
+          signer=$(keytool -J-Duser.language=en -printcert -jarfile "$dir/androidApp-release.aab" | sed -n 's/.*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f')
+          test "$signer" = 8fefcd8ae57f8bacf7b2f225de7df4977ba8c9c4ff58bc2aeb4fb444109644f1
+          report=$(jarsigner -J-Duser.language=en -verify "$dir/androidApp-release.aab")
+          grep -Fxq 'jar verified.' <<< "$report"
+          if grep -Fq 'unsigned entries' <<< "$report"; then exit 1; fi
+
+      - name: Upload verified AAB and changelogs to Google Play production
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.sedsoftware.sproutpace
+          releaseFiles: ${{ runner.temp }}/play/androidApp-release.aab
+          releaseName: ${{ inputs.tag }}
+          tracks: production
+          status: completed
+          whatsNewDirectory: ${{ runner.temp }}/play/notes
