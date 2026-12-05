@@ -11,7 +11,8 @@ enum class ThemePreference { SYSTEM, LIGHT, DARK }
 enum class ConsentChoice { UNDECIDED, ACCEPTED, DECLINED, WITHDRAWN }
 
 const val ADVERTISING_PRIVACY_PAYLOAD_VERSION = 1
-const val ADVERTISING_PRIVACY_ENDPOINT = "https://168.222.252.178/v1/privacy/region"
+const val ADVERTISING_PRIVACY_ENDPOINT = "https://2.27.127.117:18443/v1/privacy/region"
+const val LEGACY_ADVERTISING_PRIVACY_ENDPOINT = "https://168.222.252.178/v1/privacy/region"
 const val ADVERTISING_PRIVACY_SCHEMA_VERSION = 1
 const val ADVERTISING_PRIVACY_MAX_AGE_MILLIS = 72L * 60L * 60L * 1_000L
 
@@ -162,7 +163,7 @@ class MultiplatformProductSettings(
 private fun AdvertisingPrivacyState.isStructurallyValid(): Boolean {
     val lifetime = expiresAtEpochMillis - fetchedAtEpochMillis
     return payloadVersion == ADVERTISING_PRIVACY_PAYLOAD_VERSION &&
-        endpoint == ADVERTISING_PRIVACY_ENDPOINT &&
+        (endpoint == ADVERTISING_PRIVACY_ENDPOINT || endpoint == LEGACY_ADVERTISING_PRIVACY_ENDPOINT) &&
         schemaVersion == ADVERTISING_PRIVACY_SCHEMA_VERSION &&
         POLICY_VERSION.matches(policyVersion) &&
         fetchedAtEpochMillis >= 0L &&

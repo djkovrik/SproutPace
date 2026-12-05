@@ -72,7 +72,7 @@ CSV export contains a localized or documented stable header contract for batch h
 
 ### Privacy-region endpoint
 
-Use `GET https://168.222.252.178/v1/privacy/region` exactly as defined by the monetization contract. Send no query parameters or user/install/location identifiers. Accept only strict schema 1 JSON with exact JSON content type, a supported policy version string, and `expiresAt` no more than 72 hours ahead. Reject redirects, non-200 responses, malformed/oversized/non-UTF-8 bodies, unknown schema, stale/overlong expiry, and transport failures.
+Use `GET https://2.27.127.117:18443/v1/privacy/region`. Send no query parameters or user/install/location identifiers. Accept only HTTP 200 with strict schema 1 JSON, exact JSON content type, a supported policy version string, and `expiresAt` no more than 72 hours ahead. Transport failures, timeouts, HTTP 408, and HTTP 5xx trigger the outage behavior in FLOW-010. Other non-200 statuses, redirects, malformed/oversized/non-UTF-8 bodies, unknown schema, and stale/overlong expiry block ads.
 
 The endpoint is an accepted shared service. Do not create a backend, alternative service, live qualification, readiness attestation, or endpoint-specific release gate.
 
@@ -90,7 +90,7 @@ The release default is collection enabled. The persisted user toggle disables or
 
 - Core database, catalog, photos, plan, history, backup, export, and Settings work offline.
 - A valid privacy-region response may be cached only until its accepted expiry, clamped to 72 hours.
-- Missing/stale privacy data disables ads for that launch; it does not delay app startup or core screens.
+- Missing, stale, or previous-endpoint region data triggers a refresh on an eligible visit. During a service outage the fallback is temporary and leaves the saved policy choice intact. Privacy resolution never delays app startup or core screens.
 - Crash reports may remain queued by the native SDK contract, but upload never blocks the UI.
 - There is no cloud sync, merge policy, login token, or remote product cache.
 

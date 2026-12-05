@@ -12,6 +12,7 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.utils.io.errors.IOException
 import io.ktor.utils.io.readRemaining
 import kotlinx.datetime.Instant
 import kotlinx.io.readByteArray
@@ -40,6 +41,8 @@ fun interface PrivacyRegionApi {
     suspend fun fetch(): Result<PrivacyRegion>
 }
 
+class PrivacyRegionUnavailableException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
 @Serializable
 private data class PrivacyRegionWireResponse(
     val schemaVersion: Int,
@@ -61,21 +64,7 @@ class KtorPrivacyRegionApi(
 ) : PrivacyRegionApi {
     override suspend fun fetch(): Result<PrivacyRegion> = cancellableResult {
         val now = clock.now().also { require(it >= 0L) { "Clock must return Unix epoch milliseconds" } }
-        val response = client.get(PRIVACY_REGION_ENDPOINT) {
-            accept(ContentType.Application.Json)
-            privacyClientHeader?.takeIf(String::isNotBlank)?.let { header("X-Privacy-Client", it) }
-        }
-        require(response.status == HttpStatusCode.OK) { "Privacy endpoint returned ${response.status.value}" }
-        require(response.headers[HttpHeaders.ContentType]?.trim()?.lowercase() == "application/json") {
-            "Privacy endpoint must return application/json"
-        }
-        response.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { length ->
-            require(length in 0L..PRIVACY_RESPONSE_MAX_BYTES) { "Privacy response exceeds 4 KiB" }
-        }
-        val packet = response.bodyAsChannel().readRemaining(PRIVACY_RESPONSE_MAX_BYTES + 1L)
-        val bytes = packet.readByteArray()
-        require(bytes.size.toLong() <= PRIVACY_RESPONSE_MAX_BYTES) { "Privacy response exceeds 4 KiB" }
-        val payload = bytes.decodeToString(throwOnInvalidSequence = true)
+        val payload = requestPayload().decodeToString(throwOnInvalidSequence = true)
         val wire = json.decodeFromString(PrivacyRegionWireResponse.serializer(), payload)
         require(wire.schemaVersion == PRIVACY_REGION_SCHEMA_VERSION) { "Unsupported privacy schema" }
         require(POLICY_VERSION.matches(wire.policyVersion)) { "Invalid policyVersion" }
@@ -91,8 +80,32 @@ class KtorPrivacyRegionApi(
         )
     }
 
+    private suspend fun requestPayload(): ByteArray = try {
+        val response = client.get(PRIVACY_REGION_ENDPOINT) {
+            accept(ContentType.Application.Json)
+            privacyClientHeader?.takeIf(String::isNotBlank)?.let { header("X-Privacy-Client", it) }
+        }
+        if (response.status == HttpStatusCode.RequestTimeout || response.status.value in SERVER_ERROR_STATUS_CODES) {
+            throw PrivacyRegionUnavailableException("Privacy endpoint returned ${response.status.value}")
+        }
+        require(response.status == HttpStatusCode.OK) { "Privacy endpoint returned ${response.status.value}" }
+        require(response.headers[HttpHeaders.ContentType]?.trim()?.lowercase() == "application/json") {
+            "Privacy endpoint must return application/json"
+        }
+        response.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { length ->
+            require(length in 0L..PRIVACY_RESPONSE_MAX_BYTES) { "Privacy response exceeds 4 KiB" }
+        }
+        val packet = response.bodyAsChannel().readRemaining(PRIVACY_RESPONSE_MAX_BYTES + 1L)
+        val bytes = packet.readByteArray()
+        require(bytes.size.toLong() <= PRIVACY_RESPONSE_MAX_BYTES) { "Privacy response exceeds 4 KiB" }
+        bytes
+    } catch (failure: IOException) {
+        throw PrivacyRegionUnavailableException("Privacy endpoint request failed", failure)
+    }
+
     private companion object {
         val POLICY_VERSION = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+        val SERVER_ERROR_STATUS_CODES = 500..599
     }
 }
 

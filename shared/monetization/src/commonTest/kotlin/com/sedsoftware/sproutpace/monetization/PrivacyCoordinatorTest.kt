@@ -2,11 +2,14 @@ package com.sedsoftware.sproutpace.monetization
 
 import com.sedsoftware.sproutpace.data.AdvertisingPrivacyState
 import com.sedsoftware.sproutpace.data.ADVERTISING_PRIVACY_ENDPOINT
+import com.sedsoftware.sproutpace.data.ConsentChoice
+import com.sedsoftware.sproutpace.data.LEGACY_ADVERTISING_PRIVACY_ENDPOINT
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PrivacyCoordinatorTest {
@@ -79,22 +82,58 @@ class PrivacyCoordinatorTest {
     }
 
     @Test
-    fun staleAndNetworkFailureFailClosedWithoutLosingPolicyBoundChoice() = runTest {
+    fun outageWithStaleAcceptanceUsesNoSdkConsentAndRetriesOnNextResolution() = runTest {
         val store = MemoryPrivacyStore()
         val repository = PrivacyRepository(store)
         repository.write(
             region(required = true, fetchedAt = 1L, expiresAt = now - 1L),
             ConsentDecision.ACCEPTED,
         )
-        var response: Result<PrivacyRegion> = Result.failure(IllegalStateException("offline"))
+        val stale = store.value
+        var response: Result<PrivacyRegion> = Result.failure(PrivacyRegionUnavailableException("Connection refused"))
         val coordinator = coordinator(repository) { response }
         assertEquals(
-            DisabledReason.REGION_UNAVAILABLE,
-            assertIs<PrivacyEligibility.Disabled>(coordinator.resolve()).reason,
+            PrivacyEligibility.Eligible(sdkConsent = false, regionUnavailable = true),
+            coordinator.resolve(),
         )
+        assertEquals(stale, store.value)
 
         response = Result.success(region(required = true))
-        assertIs<PrivacyEligibility.Eligible>(coordinator.resolve())
+        assertEquals(PrivacyEligibility.Eligible(sdkConsent = true), coordinator.resolve())
+    }
+
+    @Test
+    fun outageWithoutCacheAllowsAdsWithoutPersistingAnAnswer() = runTest {
+        val store = MemoryPrivacyStore()
+        val coordinator = coordinator(PrivacyRepository(store)) {
+            Result.failure(PrivacyRegionUnavailableException("HTTP 503"))
+        }
+        assertEquals(PrivacyEligibility.Eligible(sdkConsent = false, regionUnavailable = true), coordinator.resolve())
+        assertNull(store.value)
+        assertFalse(coordinator.recordDecision(ConsentDecision.ACCEPTED))
+    }
+
+    @Test
+    fun migrationRefreshesTheRegionAndPreservesMatchingPolicyChoices() = runTest {
+        val choices = mapOf(
+            ConsentChoice.DECLINED to DisabledReason.CONSENT_DECLINED,
+            ConsentChoice.WITHDRAWN to DisabledReason.CONSENT_WITHDRAWN,
+        )
+        for ((choice, reason) in choices) {
+            val legacy = state(endpoint = LEGACY_ADVERTISING_PRIVACY_ENDPOINT).copy(choice = choice)
+            val store = MemoryPrivacyStore(legacy)
+            var response: Result<PrivacyRegion> = Result.failure(PrivacyRegionUnavailableException("HTTP 503"))
+            val coordinator = coordinator(PrivacyRepository(store)) { response }
+
+            assertFalse(PrivacyRepository.isFresh(legacy, now))
+            assertEquals(PrivacyEligibility.Disabled(reason), coordinator.resolve())
+            assertEquals(legacy, store.value)
+
+            response = Result.success(region(required = true))
+            assertEquals(PrivacyEligibility.Disabled(reason), coordinator.resolve())
+            assertEquals(ADVERTISING_PRIVACY_ENDPOINT, store.value?.endpoint)
+            assertEquals(choice, store.value?.choice)
+        }
     }
 
     @Test

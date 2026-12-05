@@ -5,14 +5,17 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandler
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondError
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.errors.IOException
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class PrivacyRegionApiTest {
@@ -23,7 +26,7 @@ class PrivacyRegionApiTest {
         var requests = 0
         val client = client { request ->
             requests += 1
-            assertEquals(PRIVACY_REGION_ENDPOINT, request.url.toString())
+            assertEquals("https://2.27.127.117:18443/v1/privacy/region", request.url.toString())
             assertEquals("application/json", request.headers[HttpHeaders.Accept])
             assertEquals("com.sedsoftware.sproutpace/1.0.0", request.headers["X-Privacy-Client"])
             respond(
@@ -63,7 +66,8 @@ class PrivacyRegionApiTest {
             },
         )
         cases.forEach { httpClient ->
-            assertTrue(KtorPrivacyRegionApi(httpClient, EpochMillisClock { now }).fetch().isFailure)
+            val failure = KtorPrivacyRegionApi(httpClient, EpochMillisClock { now }).fetch().exceptionOrNull()
+            assertIs<IllegalArgumentException>(failure)
         }
     }
 
@@ -105,7 +109,7 @@ class PrivacyRegionApiTest {
     }
 
     @Test
-    fun invalidUtf8AndTransportExceptionsFailClosed() = runTest {
+    fun invalidUtf8DoesNotCountAsAnOutage() = runTest {
         val invalidUtf8 = KtorPrivacyRegionApi(
             client {
                 respond(
@@ -115,13 +119,31 @@ class PrivacyRegionApiTest {
             },
             EpochMillisClock { now },
         )
-        val transportFailure = KtorPrivacyRegionApi(
-            client { throw IllegalStateException("offline") },
-            EpochMillisClock { now },
-        )
+        val result = invalidUtf8.fetch()
+        assertTrue(result.isFailure)
+        assertFalse(result.exceptionOrNull() is PrivacyRegionUnavailableException)
+    }
 
-        assertTrue(invalidUtf8.fetch().isFailure)
-        assertTrue(transportFailure.fetch().isFailure)
+    @Test
+    fun timeoutsAndConnectionFailuresAreReportedAsOutages() = runTest {
+        val failures = listOf(IOException("Connection refused"), HttpRequestTimeoutException(PRIVACY_REGION_ENDPOINT, 5_000))
+        for (failure in failures) {
+            client { throw failure }.use { httpClient ->
+                val result = KtorPrivacyRegionApi(httpClient, EpochMillisClock { now }).fetch()
+                val cause = assertIs<PrivacyRegionUnavailableException>(result.exceptionOrNull()).cause
+                assertEquals(failure.message, assertIs<IOException>(cause).message)
+            }
+        }
+    }
+
+    @Test
+    fun httpTimeoutAndServerErrorsAreReportedAsOutages() = runTest {
+        for (status in listOf(HttpStatusCode.RequestTimeout, HttpStatusCode.ServiceUnavailable)) {
+            client { respondError(status) }.use { httpClient ->
+                val result = KtorPrivacyRegionApi(httpClient, EpochMillisClock { now }).fetch()
+                assertIs<PrivacyRegionUnavailableException>(result.exceptionOrNull())
+            }
+        }
     }
 
     private fun client(handler: MockRequestHandler) =

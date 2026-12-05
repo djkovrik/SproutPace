@@ -78,10 +78,7 @@ interface AdvertisingRuntime {
     fun canRequestAd(adUnitId: String): Boolean =
         (AdConfiguration.isProductionAdUnitId(adUnitId) || adUnitId == AdConfiguration.ANDROID_DEMO_BANNER_ID) &&
         networkAvailable.value &&
-        privacyState.value?.let { state ->
-            PrivacyRepository.isFresh(state, nowEpochMillis()) &&
-                (!state.consentRequired || state.choice == ConsentChoice.ACCEPTED)
-        } == true
+        privacyState.value.allowsAdRequest(nowEpochMillis())
     suspend fun prepare(request: AdPlacementRequest): AdPreparation
     suspend fun acceptConsent(): Boolean
     suspend fun declineConsent(): Boolean
@@ -97,9 +94,13 @@ class AdvertisingController(
     private val mutex = Mutex()
     private var initialized = false
     private var activeSdkConsent: Boolean? = null
+    private val allowRegionOutage = MutableStateFlow(false)
 
-    fun isPreparedFor(adUnitId: String): Boolean = initialized && sdk.supported &&
-        configuration.platform == AdPlatform.ANDROID && configuration.effectiveAdUnitId == adUnitId
+    fun canRequestAd(adUnitId: String, state: AdvertisingPrivacyState?, nowEpochMillis: Long): Boolean {
+        if (!initialized || !sdk.supported || configuration.effectiveAdUnitId != adUnitId) return false
+        if (state != null && PrivacyRepository.isFresh(state, nowEpochMillis)) return state.allowsAdRequest(nowEpochMillis)
+        return allowRegionOutage.value && state?.denialReason() == null
+    }
 
     suspend fun prepare(request: AdPlacementRequest): AdPreparation = mutex.withLock {
         if (!sdk.supported || configuration.platform != AdPlatform.ANDROID) {
@@ -113,6 +114,7 @@ class AdvertisingController(
         if (!InlineAdPlacementPolicy.permits(request)) {
             return@withLock AdPreparation.Disabled(DisabledReason.PROHIBITED_PLACEMENT)
         }
+        allowRegionOutage.value = false
         when (val eligibility = privacy.resolve()) {
             is PrivacyEligibility.ConsentRequired -> AdPreparation.ConsentRequired(eligibility.policyVersion)
             is PrivacyEligibility.Disabled -> AdPreparation.Disabled(eligibility.reason)
@@ -126,6 +128,7 @@ class AdvertisingController(
                     sdk.setUserConsent(eligibility.sdkConsent)
                     activeSdkConsent = eligibility.sdkConsent
                 }
+                allowRegionOutage.value = eligibility.regionUnavailable
                 AdPreparation.Ready(adUnitId)
             }.getOrElse {
                 AdPreparation.Disabled(DisabledReason.SDK_FAILURE)
@@ -150,11 +153,15 @@ class AdvertisingController(
     }
 
     private suspend fun stopImmediately() {
+        allowRegionOutage.value = false
         cancellableResult { sdk.setUserConsent(false) }
         activeSdkConsent = false
         cancellableResult { sdk.stopNewRequestsAndDispose() }
     }
 }
+
+private fun AdvertisingPrivacyState?.allowsAdRequest(nowEpochMillis: Long): Boolean = this != null &&
+    PrivacyRepository.isFresh(this, nowEpochMillis) && (!consentRequired || choice == ConsentChoice.ACCEPTED)
 
 enum class InlineAdState { IDLE, LOADING, LOADED, FAILED, DISPOSED }
 

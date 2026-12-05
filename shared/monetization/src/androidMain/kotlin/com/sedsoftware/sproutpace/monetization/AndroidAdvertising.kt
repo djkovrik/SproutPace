@@ -142,8 +142,8 @@ class AndroidAdvertisingRuntime(
     val controller = AdvertisingController(privacy, sdk, configuration)
     override val privacyState = productSettings.privacyState
     override fun nowEpochMillis(): Long = clock.now()
-    override fun canRequestAd(adUnitId: String): Boolean = controller.isPreparedFor(adUnitId) &&
-        super<AndroidInlineAdHost>.canRequestAd(adUnitId)
+    override fun canRequestAd(adUnitId: String): Boolean = networkAvailable.value &&
+        controller.canRequestAd(adUnitId, privacyState.value, clock.now())
 
     override suspend fun prepare(request: AdPlacementRequest) = controller.prepare(
         request.copy(offline = request.offline || !networkAvailable.value),

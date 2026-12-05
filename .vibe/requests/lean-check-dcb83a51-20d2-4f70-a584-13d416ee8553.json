@@ -1,0 +1,10 @@
+{
+  "coveredObligations": [],
+  "kind": "integration",
+  "tasks": [
+    "--offline",
+    ":shared:compose:compileKotlinIosArm64",
+    ":shared:compose:compileKotlinIosSimulatorArm64"
+  ],
+  "timeoutSeconds": 1800
+}

@@ -45,6 +45,7 @@ import com.sedsoftware.sproutpace.monetization.AdPreparation
 import com.sedsoftware.sproutpace.monetization.AdSurface
 import com.sedsoftware.sproutpace.monetization.AdvertisingRuntime
 import com.sedsoftware.sproutpace.monetization.InlineAdPlacementPolicy
+import com.sedsoftware.sproutpace.monetization.PrivacyRepository
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import com.sedsoftware.sproutpace.monetization.InlineAdSession
@@ -101,8 +102,9 @@ internal fun RootApp(
         val unit = adUnitId ?: return@LaunchedEffect
         val runtime = advertisingRuntime ?: return@LaunchedEffect
         if (runtime.canRequestAd(unit)) {
-            val expiresAt = privacyState?.expiresAtEpochMillis ?: return@LaunchedEffect
-            advertisingExpiryDelay((expiresAt - runtime.nowEpochMillis()).coerceAtLeast(0))
+            val now = runtime.nowEpochMillis()
+            val fresh = privacyState?.takeIf { PrivacyRepository.isFresh(it, now) } ?: return@LaunchedEffect
+            advertisingExpiryDelay((fresh.expiresAtEpochMillis - now).coerceAtLeast(0))
         }
         adUnitId = null
         adSession.dispose()

@@ -4,6 +4,7 @@ import com.sedsoftware.sproutpace.data.ADVERTISING_PRIVACY_ENDPOINT
 import com.sedsoftware.sproutpace.data.ADVERTISING_PRIVACY_PAYLOAD_VERSION
 import com.sedsoftware.sproutpace.data.AdvertisingPrivacyState
 import com.sedsoftware.sproutpace.data.ConsentChoice
+import com.sedsoftware.sproutpace.data.LEGACY_ADVERTISING_PRIVACY_ENDPOINT
 import com.sedsoftware.sproutpace.data.ProductSettings
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,8 +30,8 @@ class PrivacyRepository(
     fun read(nowEpochMillis: Long): AdvertisingPrivacyState? = cancellableResult { store.readState() }
         .getOrNull()?.takeIf { it.isFreshAndValid(nowEpochMillis) }
 
-    fun readForRefresh(nowEpochMillis: Long): AdvertisingPrivacyState? = cancellableResult { store.readState() }
-        .getOrNull()?.takeIf { it.isContractValid(nowEpochMillis) }
+    fun readForRefresh(nowEpochMillis: Long): AdvertisingPrivacyState? = store.readState()
+        ?.takeIf { it.isContractValid(nowEpochMillis) }
 
     fun write(region: PrivacyRegion, decision: ConsentDecision?) {
         store.writeState(
@@ -54,13 +55,13 @@ class PrivacyRepository(
 
         private fun AdvertisingPrivacyState.isFreshAndValid(now: Long): Boolean {
             if (!isContractValid(now)) return false
-            return expiresAtEpochMillis > now
+            return endpoint == PRIVACY_REGION_ENDPOINT && expiresAtEpochMillis > now
         }
 
         private fun AdvertisingPrivacyState.isContractValid(now: Long): Boolean {
             val lifetime = expiresAtEpochMillis - fetchedAtEpochMillis
             return payloadVersion == ADVERTISING_PRIVACY_PAYLOAD_VERSION &&
-                endpoint == PRIVACY_REGION_ENDPOINT &&
+                (endpoint == PRIVACY_REGION_ENDPOINT || endpoint == LEGACY_ADVERTISING_PRIVACY_ENDPOINT) &&
                 schemaVersion == PRIVACY_REGION_SCHEMA_VERSION &&
                 POLICY_VERSION.matches(policyVersion) &&
                 fetchedAtEpochMillis in 0..now &&
@@ -72,7 +73,7 @@ class PrivacyRepository(
 }
 
 sealed interface PrivacyEligibility {
-    data class Eligible(val sdkConsent: Boolean, val policyVersion: String) : PrivacyEligibility
+    data class Eligible(val sdkConsent: Boolean, val regionUnavailable: Boolean = false) : PrivacyEligibility
     data class ConsentRequired(val policyVersion: String) : PrivacyEligibility
     data class Disabled(val reason: DisabledReason) : PrivacyEligibility
 }
@@ -103,10 +104,20 @@ class PrivacyCoordinator(
 
     private suspend fun resolveLocked(): PrivacyEligibility {
         val now = clock.now()
-        val payload = repository.read(now) ?: refresh(now) ?: return PrivacyEligibility.Disabled(
-            DisabledReason.REGION_UNAVAILABLE,
-        )
-        return payload.toEligibility()
+        val previous = repository.readForRefresh(now)
+        if (previous != null && PrivacyRepository.isFresh(previous, now)) return previous.toEligibility()
+
+        val region = api.fetch().getOrElse { failure ->
+            if (failure !is PrivacyRegionUnavailableException) throw failure
+            val denial = previous?.denialReason()
+            return if (denial == null) PrivacyEligibility.Eligible(sdkConsent = false, regionUnavailable = true)
+            else PrivacyEligibility.Disabled(denial)
+        }
+        val preservedConsent = previous?.choice?.toDecision()?.takeIf {
+            region.consentRequired && previous.policyVersion == region.policyVersion
+        }
+        repository.write(region, preservedConsent)
+        return repository.read(now)?.toEligibility() ?: PrivacyEligibility.Disabled(DisabledReason.REGION_UNAVAILABLE)
     }
 
     fun recordDecision(decision: ConsentDecision): Boolean = cancellableResult {
@@ -122,25 +133,12 @@ class PrivacyCoordinator(
 
     fun withdraw(): Boolean = recordDecision(ConsentDecision.WITHDRAWN)
 
-    private suspend fun refresh(now: Long): AdvertisingPrivacyState? {
-        val previous = repository.readForRefresh(now)
-        val region = api.fetch().getOrElse {
-            if (it is kotlinx.coroutines.CancellationException) throw it
-            return null
-        }
-        val preservedConsent = previous?.choice?.toDecision()?.takeIf {
-            region.consentRequired && previous.policyVersion == region.policyVersion
-        }
-        repository.write(region, preservedConsent)
-        return repository.read(now)
-    }
-
     private fun AdvertisingPrivacyState.toEligibility(): PrivacyEligibility {
         if (!consentRequired) {
-            return PrivacyEligibility.Eligible(sdkConsent = false, policyVersion = policyVersion)
+            return PrivacyEligibility.Eligible(sdkConsent = false)
         }
         return when (choice.toDecision()) {
-            ConsentDecision.ACCEPTED -> PrivacyEligibility.Eligible(true, policyVersion)
+            ConsentDecision.ACCEPTED -> PrivacyEligibility.Eligible(sdkConsent = true)
             ConsentDecision.DECLINED -> PrivacyEligibility.Disabled(DisabledReason.CONSENT_DECLINED)
             ConsentDecision.WITHDRAWN -> PrivacyEligibility.Disabled(DisabledReason.CONSENT_WITHDRAWN)
             null -> PrivacyEligibility.ConsentRequired(policyVersion)
@@ -154,6 +152,12 @@ class PrivacyCoordinator(
         fetchedAtEpochMillis,
         expiresAtEpochMillis,
     )
+}
+
+internal fun AdvertisingPrivacyState.denialReason(): DisabledReason? = when (choice.takeIf { consentRequired }) {
+    ConsentChoice.DECLINED -> DisabledReason.CONSENT_DECLINED
+    ConsentChoice.WITHDRAWN -> DisabledReason.CONSENT_WITHDRAWN
+    else -> null
 }
 
 private fun ConsentDecision.toStoredChoice(): ConsentChoice = when (this) {

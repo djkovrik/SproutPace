@@ -48,7 +48,7 @@ The first-value loop is:
 - History, optional actual harvest mass, repeat-as-new-batch, explicit permanent deletion, and no trash.
 - Local full backup/replace restore with photos and relationships; photo-free CSV history export.
 - Local data reset.
-- Two approved Android inline Yandex ad placements with fail-closed privacy gating; iOS production ads disabled because no iOS ad project/ID exists in scope.
+- Two approved Android inline Yandex ad placements with a region-based consent check and a temporary service outage fallback. iOS production ads remain disabled until an iOS ad project and ID are supplied.
 - Firebase Crashlytics on Android and iOS release builds, default on with Settings opt-out, no Firebase Analytics.
 - Light/dark/system theme, EN/RU, accessibility, adaptive widths, and offline-first core.
 

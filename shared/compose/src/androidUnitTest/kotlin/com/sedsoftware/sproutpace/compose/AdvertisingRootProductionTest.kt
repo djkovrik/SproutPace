@@ -15,6 +15,7 @@ import app.cash.paparazzi.*
 import com.sedsoftware.sproutpace.component.ScreenCommand
 import com.sedsoftware.sproutpace.component.ScreenId
 import com.sedsoftware.sproutpace.compose.paparazzi.configureComposeResources
+import com.sedsoftware.sproutpace.data.AdvertisingPrivacyState
 import com.sedsoftware.sproutpace.data.ConsentChoice
 import com.sedsoftware.sproutpace.data.ProductSettings
 import com.sedsoftware.sproutpace.data.ThemePreference
@@ -340,15 +341,43 @@ class AdvertisingRootProductionTest {
     }
 
     @Test
+    fun endpointOutageAllowsOneCatalogBannerWithoutSettingConsent() = runTest {
+        withPublicWorkspace { directory, preferences ->
+            PublicProductionFixture(directory, preferences, initialScreen = ScreenId.CATALOG).use { fixture ->
+                val runtime = ControllerRuntime(fixture.settings, regionFailure = PrivacyRegionUnavailableException("HTTP 503"))
+                val stale = AdvertisingPrivacyState(
+                    policyVersion = "policy-1",
+                    fetchedAtEpochMillis = runtime.now - 60_000,
+                    expiresAtEpochMillis = runtime.now - 1,
+                    choice = ConsentChoice.ACCEPTED,
+                )
+                fixture.settings.setPrivacyState(stale)
+                val view = rootView(RuntimeRoot(fixture.root, runtime)) { error("Stale cache must not set the ad deadline") }
+                play(view, listOf({
+                    if (view.tagged("inline-ad").isEmpty()) false else {
+                        assertEquals(ScreenId.CATALOG, fixture.model().screen)
+                        assertEquals(listOf("consent:false", "initialize", "load"), runtime.events)
+                        assertEquals(stale, fixture.settings.privacyState.value)
+                        true
+                    }
+                }))
+                assertEquals(1, runtime.created)
+                assertEquals(1, runtime.endpointCalls)
+            }
+        }
+    }
+
+    @Test
     fun freshShortSearchAndUnavailableAdvertisingLeaveRealCatalogAndGuideUsable() = runTest {
-        for (mode in listOf("short", "missing-id", "endpoint-failure", "sdk-failure")) {
+        for (mode in listOf("short", "missing-id", "invalid-response", "sdk-failure")) {
             withPublicWorkspace { directory, preferences ->
                 PublicProductionFixture(directory, preferences, initialScreen = ScreenId.CATALOG).use { fixture ->
                     if (mode == "short") fixture.edit(mapOf("query" to "Raphanus"))
                     val runtime = ControllerRuntime(fixture.settings, protected = mode == "short",
                         configuration = if (mode == "missing-id") AdConfiguration(AdPlatform.ANDROID, AdHostMode.PRODUCTION, null)
                             else AdConfiguration(AdPlatform.ANDROID, AdHostMode.DEBUG, null),
-                        endpointAvailable = mode != "endpoint-failure", failSdk = mode == "sdk-failure")
+                        regionFailure = IllegalArgumentException("Malformed response").takeIf { mode == "invalid-response" },
+                        failSdk = mode == "sdk-failure")
                     val view = rootView(RuntimeRoot(fixture.root, runtime))
                     var settledFrames = 0
                     play(view, listOf(
@@ -591,7 +620,7 @@ private class ControllerRuntime(
     protected: Boolean = true,
     private val fill: Boolean = true,
     configuration: AdConfiguration = AdConfiguration(AdPlatform.ANDROID, AdHostMode.DEBUG, null),
-    endpointAvailable: Boolean = true,
+    regionFailure: Exception? = null,
     failSdk: Boolean = false,
     beforeRegionFetch: suspend () -> Unit = {},
 ) : AndroidInlineAdHost {
@@ -609,8 +638,8 @@ private class ControllerRuntime(
         PrivacyRegionApi {
             endpointCalls += 1
             beforeRegionFetch()
-            if (endpointAvailable) Result.success(PrivacyRegion(1, protected, policy, now, now + 60_000))
-            else Result.failure(IllegalStateException("Endpoint unavailable"))
+            if (regionFailure == null) Result.success(PrivacyRegion(1, protected, policy, now, now + 60_000))
+            else Result.failure(regionFailure)
         },
         PrivacyRepository(ProductSettingsPrivacyStore(settings)), EpochMillisClock { now }),
         object : AdSdkDriver {
@@ -620,6 +649,8 @@ private class ControllerRuntime(
             override suspend fun initialize() { events += "initialize"; check(!failSdk) { "SDK failed" } }
             override suspend fun stopNewRequestsAndDispose() { events += "stop" }
         }, configuration)
+    override fun canRequestAd(adUnitId: String): Boolean = networkAvailable.value &&
+        controller.canRequestAd(adUnitId, privacyState.value, now)
     override suspend fun prepare(request: AdPlacementRequest) = controller.prepare(request.copy(offline = !networkAvailable.value))
     override suspend fun acceptConsent() = controller.acceptConsent()
     override suspend fun declineConsent() = controller.declineConsent()

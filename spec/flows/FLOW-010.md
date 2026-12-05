@@ -5,7 +5,7 @@ Linked screens: SCREEN-002, SCREEN-003, SCREEN-005, SCREEN-007, SCREEN-011, SCRE
 
 ## Goal
 
-Monetize only eligible browsing contexts while failing closed on privacy uncertainty and never interrupting core growing work.
+Monetize eligible browsing contexts, honor consent decisions, and keep core growing work available during service outages.
 
 ## Entry and exit conditions
 
@@ -20,17 +20,17 @@ Enter when an eligible Android catalog/history surface is opened or when the use
 
 ## Branches and resume
 
-Offline, timeout, malformed response, stale policy, no fill, missing ad ID, SDK failure, or iOS no-ID all resolve to no ad. Core content remains usable.
+An offline device, an invalid endpoint response, no fill, a missing ad ID, an SDK failure, or an iOS build without an ad ID leaves the slot collapsed. Core content remains usable.
 
 ## AC-100
 
-Given fresh eligibility allows advertising, applicable consent is satisfied, Android has a configured Yandex ad ID, and enough content exists
+Given the privacy gate allows advertising, Android has a configured Yandex ad ID, and enough content exists
 When SCREEN-007 displays its fifth catalog position or SCREEN-003 History displays its sixth record position
 Then one clearly labeled inline ad may appear after the fourth culture card or fifth history record, with at most one ad per eligible screen visit.
 
 ## AC-101
 
-Given eligibility is unknown or false, consent is unresolved or declined where required, the device is offline, content is short, no fill occurs, an ID is absent, or an SDK error occurs
+Given the privacy check is pending or blocks ads, the device is offline, content is short, no fill occurs, an ID is absent, or an SDK error occurs
 When SCREEN-007 or SCREEN-003 is rendered, or SCREEN-002 or SCREEN-005 is opened
 Then the ad slot is fully collapsed and no ad appears on prohibited task, detail, editor, decision, settings, backup, permission, onboarding, or privacy surfaces.
 
@@ -44,7 +44,7 @@ Then SCREEN-015 presents clear Accept, Decline, and Privacy policy actions befor
 
 Given stored privacy metadata exists
 When advertising eligibility is evaluated for SCREEN-003 or SCREEN-007
-Then the app uses it only while endpoint, policy version, region applicability, and freshness still match the contract.
+Then the app uses only fresh metadata from the current endpoint to resolve applicability. A successful refresh preserves a prior choice when the same policy version still requires consent.
 
 ## AC-104
 
@@ -60,9 +60,9 @@ Then prior consent is treated as unresolved, no ad request occurs, and SCREEN-01
 
 ## AC-106
 
-Given the fixed privacy-region endpoint times out, is unreachable, returns malformed data, or cannot be verified according to its response contract
+Given the device is online and the privacy-region request times out, fails at the transport layer, or returns HTTP 408 or 5xx
 When eligibility is checked
-Then the app fails closed with no global consent guess, no ad request, and no interruption to SCREEN-003 or SCREEN-007 content.
+Then otherwise eligible Android placements may request ads with `setUserConsent(false)`. A stored decline or withdrawal blocks the fallback. The app retries the service on the next eligible visit and persists only verified region responses. Invalid responses such as redirects, malformed JSON, and expired timestamps block ads.
 
 ## AC-107
 
